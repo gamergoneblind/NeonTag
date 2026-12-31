@@ -1,0 +1,6 @@
+release.p12
+*.p12
+.gradle/
+app/build/
+build/
+local.properties

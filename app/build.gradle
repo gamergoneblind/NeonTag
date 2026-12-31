@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+android {
+  namespace 'com.neontag.game'
+  compileSdk 34
+  defaultConfig {
+    applicationId 'com.neontag.game'
+    minSdk 24
+    targetSdk 34
+    versionCode run
+    versionName "1.$run"
+    buildConfigField 'String', 'REPO', "\"${System.getenv('GITHUB_REPOSITORY') ?: ''}\""
+  }
+  buildFeatures { buildConfig true }
+  signingConfigs { release {
+    storeFile rootProject.file('release.p12')
+    storeType 'pkcs12'
+    storePassword System.getenv('KEY_PASSWORD')
+    keyAlias System.getenv('KEY_ALIAS') ?: 'skyline'
+    keyPassword System.getenv('KEY_PASSWORD')
+  } }
+  buildTypes { release { signingConfig signingConfigs.release } }
+}

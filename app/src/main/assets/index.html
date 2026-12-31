@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Neon Tag</title>
+<meta name="claude:search" content="A first-person laser tag shooter in a black arena with red and blue neon wall outlines and yellow enemies. Move, jump and tag waves of opponents with touch controls, a game controller, or keyboard and mouse.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box;margin:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;overflow:hidden;background:#000;color:#fff;font:600 15px system-ui,sans-serif;touch-action:none}
+canvas{position:fixed;inset:0;display:block}
+#hud{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:12px;right:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;pointer-events:none}
+button{font:inherit;color:#fff;background:#0008;border:2px solid #38f;border-radius:10px;padding:8px 14px;touch-action:none}
+#pause{pointer-events:auto}
+#cross{position:fixed;left:50%;top:50%;width:10px;height:10px;margin:-5px;border:2px solid #fff;border-radius:50%;pointer-events:none}
+#cross.hit{border-color:#ff0;transform:scale(2)}
+.stick,.act{position:fixed;border-radius:50%;touch-action:none}
+.stick{width:112px;height:112px;border:2px solid #38f;background:#38f2;bottom:calc(20px + env(safe-area-inset-bottom,0px))}
+.stick i{position:absolute;width:48px;height:48px;left:30px;top:30px;border-radius:50%;background:#fff6;pointer-events:none}
+#ls{left:20px}#rs{right:20px}
+.act{width:74px;height:74px;padding:0}
+#fire{right:24px;bottom:calc(150px + env(safe-area-inset-bottom,0px));border-color:#f24;background:#f243}
+#jump{right:112px;bottom:calc(132px + env(safe-area-inset-bottom,0px))}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#000d;text-align:center;padding:20px;overflow:auto}
+h1{font-size:44px;font-style:italic;text-shadow:-3px 0 #f24,3px 0 #38f}
+p{max-width:34ch;font-weight:400;line-height:1.5}
+#flash{position:fixed;inset:0;box-shadow:inset 0 0 90px #f24;opacity:0;pointer-events:none}
+</style></head><body>
+<div id="flash"></div><div id="cross"></div>
+<div id="hud"><span id="hp"></span><span id="info"></span><button id="pause">Pause</button></div>
+<div class="stick" id="ls"><i></i></div><div class="stick" id="rs"><i></i></div>
+<button class="act" id="jump">Jump</button><button class="act" id="fire">Fire</button>
+<div id="menu"><h1>Neon Tag</h1><p id="msg">Tag the yellow players before they tag you.</p>
+<button id="play">Play</button>
+<p>Controller: left stick moves, right stick looks, R2 fires, A or ✕ jumps, Start pauses.<br>Keyboard: WASD, mouse, click, Space.</p>
+<label>Look speed <input id="sens" type="range" min="0.4" max="2" step="0.1" value="1"></label>
+<small id="ver"></small></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const VERSION='1.0', SAVE='neonTag.save'; // keep SAVE unchanged so progress survives updates
+const $=id=>document.getElementById(id);
+let save={best:0,sens:1};
+try{Object.assign(save,JSON.parse(localStorage.getItem(SAVE)))}catch(e){}
+const store=()=>{try{localStorage.setItem(SAVE,JSON.stringify(save))}catch(e){}};
+$('sens').value=save.sens;$('sens').oninput=e=>{save.sens=+e.target.value;store()};
+$('ver').textContent='Version '+VERSION+', best score '+save.best;
+
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(R.domElement);
+const scene=new THREE.Scene(), cam=new THREE.PerspectiveCamera(75,1,.1,200);
+cam.rotation.order='YXZ';scene.add(cam);
+function resize(){R.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.fov=cam.aspect<1?90:75;cam.updateProjectionMatrix()}
+addEventListener('resize',resize);resize();
+
+const boxes=[],solids=[];
+function neon(w,h,d,color){
+  const g=new THREE.BoxGeometry(w,h,d);
+  const m=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));
+  m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g),new THREE.LineBasicMaterial({color})));
+  return m;
+}
+function wall(x,z,w,d,h,c){
+  const m=neon(w,h,d,c);m.position.set(x,h/2,z);scene.add(m);solids.push(m);
+  boxes.push({x0:x-w/2,x1:x+w/2,z0:z-d/2,z1:z+d/2,h});
+  const band=neon(w+.04,.08,d+.04,c);band.position.y=h/2-.35;m.add(band);
+}
+const RED=0xff2244,BLUE=0x2288ff;
+wall(0,-25,50,1,5,RED);wall(0,25,50,1,5,BLUE);wall(-25,0,1,49,5,RED);wall(25,0,1,49,5,BLUE);
+[[-12,-12,8,1,3.5],[12,12,8,1,3.5],[12,-12,1,8,3.5],[-12,12,1,8,3.5],[0,-6,6,1,3.5],[0,6,6,1,3.5],[-18,0,6,1,3.5],[18,0,6,1,3.5],
+ [-6,0,2,2,1.1],[6,0,2,2,1.1],[0,-17,3,3,1.1],[0,17,3,3,1.1],[-17,-17,3,3,3.5],[17,17,3,3,3.5]]
+ .forEach(([x,z,w,d,h],i)=>wall(x,z,w,d,h,i%2?BLUE:RED));
+for(let i=-24;i<=24;i+=4)for(const [a,b] of [[[i,0,-25],[i,0,25]],[[-25,0,i],[25,0,i]]])
+  scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a),new THREE.Vector3(...b)]),new THREE.LineBasicMaterial({color:i%8?0x300814:0x081a38})));
+
+const gun=neon(.14,.16,.6,BLUE);gun.position.set(.28,-.24,-.6);cam.add(gun);
+
+const P={x:0,y:0,z:21,vy:0,hp:100};
+let enemies=[],beams=[],yaw=0,pitch=0,score=0,wave=0,cool=0,run=false,over=true,hurt=0;
+function blocked(x,z,y,r){return boxes.some(b=>y<b.h-.05&&x>b.x0-r&&x<b.x1+r&&z>b.z0-r&&z<b.z1+r)}
+function move(o,dx,dz,r){
+  let ok=true;
+  if(!blocked(o.x+dx,o.z,o.y||0,r))o.x+=dx;else ok=false;
+  if(!blocked(o.x,o.z+dz,o.y||0,r))o.z+=dz;else ok=false;
+  return ok;
+}
+function spawn(){
+  const g=new THREE.Group(), mat=new THREE.MeshBasicMaterial({color:0xffee00});
+  const part=(w,h,d,y,x=0)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),mat);m.position.set(x,y,0);
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(m.geometry),new THREE.LineBasicMaterial({color:0x665500})));g.add(m)};
+  part(.7,.8,.4,1.1);part(.4,.4,.4,1.75);part(.22,.7,.25,.35,-.2);part(.22,.7,.25,.35,.2);part(.18,.7,.2,1.1,-.48);part(.18,.7,.2,1.1,.48);
+  let x,z;do{x=Math.random()*44-22;z=Math.random()*44-22}while(blocked(x,z,0,.8)||Math.hypot(x-P.x,z-P.z)<18);
+  const e={g,x,z,hp:2,t:1.5+Math.random()*2,a:Math.random()*6.28};
+  g.position.set(x,0,z);g.userData.e=e;scene.add(g);enemies.push(e);
+}
+function nextWave(){wave++;for(let i=0;i<Math.min(2+wave,10);i++)spawn()}
+function reset(){
+  enemies.forEach(e=>scene.remove(e.g));enemies=[];
+  Object.assign(P,{x:0,y:0,z:21,vy:0,hp:100});yaw=pitch=score=wave=0;over=false;nextWave();
+}
+let ac;
+function beep(f){try{ac=ac||new AudioContext();const o=ac.createOscillator(),g=ac.createGain();o.type='sawtooth';
+  o.frequency.setValueAtTime(f,ac.currentTime);o.frequency.exponentialRampToValueAtTime(f/4,ac.currentTime+.12);
+  g.gain.setValueAtTime(.06,ac.currentTime);g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+.13);
+  o.connect(g).connect(ac.destination);o.start();o.stop(ac.currentTime+.14)}catch(e){}}
+function beam(a,b,color){const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,b]),new THREE.LineBasicMaterial({color}));scene.add(l);beams.push({l,t:.09})}
+const ray=new THREE.Raycaster(), V=(x,y,z)=>new THREE.Vector3(x,y,z);
+function shoot(){
+  cool=.25;beep(900);scene.updateMatrixWorld();
+  ray.setFromCamera({x:0,y:0},cam);ray.far=100;
+  const hit=ray.intersectObjects([...solids,...enemies.map(e=>e.g)],true).find(h=>h.object.isMesh);
+  const end=hit?hit.point:ray.ray.at(60,V());
+  beam(gun.getWorldPosition(V()),end,0x00ffff);
+  let o=hit&&hit.object;while(o&&!o.userData.e)o=o.parent;
+  if(o){const e=o.userData.e;e.hp--;$('cross').className='hit';setTimeout(()=>$('cross').className='',100);
+    if(e.hp<=0){scene.remove(e.g);enemies.splice(enemies.indexOf(e),1);score+=100;beep(300);
+      if(!enemies.length){P.hp=Math.min(100,P.hp+30);nextWave()}}}
+}
+function sees(a,b){const d=b.clone().sub(a),n=d.length();ray.set(a,d.normalize());ray.far=n;return !ray.intersectObjects(solids,false).length}
+
+// Input
+const keys={}, L={x:0,y:0}, Rv={x:0,y:0};
+let fire=false,jump=false,mouse=false,startWas=false;
+addEventListener('keydown',e=>{keys[e.code]=1;if(e.code==='Space'){jump=true;e.preventDefault()}if(e.code==='KeyP')pause()});
+addEventListener('keyup',e=>keys[e.code]=0);
+function look(dx,dy){yaw-=dx*save.sens;pitch=Math.max(-1.4,Math.min(1.4,pitch-dy*save.sens))}
+R.domElement.addEventListener('pointerdown',e=>{if(e.pointerType==='mouse'){mouse=true;try{R.domElement.requestPointerLock()}catch(x){}}});
+addEventListener('pointerup',e=>{if(e.pointerType==='mouse')mouse=false});
+addEventListener('mousemove',e=>{if(run&&document.pointerLockElement)look(e.movementX*.0025,e.movementY*.0025)});
+let drag={};
+R.domElement.addEventListener('pointerdown',e=>{if(e.pointerType!=='mouse')drag[e.pointerId]=[e.clientX,e.clientY]});
+addEventListener('pointermove',e=>{const d=drag[e.pointerId];if(d&&run){look((e.clientX-d[0])*.005,(e.clientY-d[1])*.005);drag[e.pointerId]=[e.clientX,e.clientY]}});
+['pointerup','pointercancel'].forEach(n=>addEventListener(n,e=>delete drag[e.pointerId]));
+function hold(el,down,mv,up){
+  let id=null;
+  el.addEventListener('pointerdown',e=>{e.preventDefault();id=e.pointerId;el.setPointerCapture(id);down(e)});
+  el.addEventListener('pointermove',e=>{if(e.pointerId===id&&mv)mv(e)});
+  ['pointerup','pointercancel','lostpointercapture'].forEach(n=>el.addEventListener(n,e=>{if(e.pointerId===id){id=null;up()}}));
+}
+function stick(el,v){
+  const k=el.firstChild, set=e=>{const b=el.getBoundingClientRect();let x=(e.clientX-b.x-56)/45,y=(e.clientY-b.y-56)/45;
+    const m=Math.max(1,Math.hypot(x,y));v.x=x/m;v.y=y/m;k.style.transform=`translate(${v.x*32}px,${v.y*32}px)`};
+  hold(el,set,set,()=>{v.x=v.y=0;k.style.transform=''});
+}
+stick($('ls'),L);stick($('rs'),Rv);
+hold($('fire'),()=>fire=true,null,()=>fire=false);
+hold($('jump'),()=>jump=true,null,()=>{});
+function menu(text,btn){run=false;fire=mouse=false;$('msg').textContent=text;$('play').textContent=btn;$('menu').style.display='flex';try{document.exitPointerLock()}catch(e){}}
+function play(){if(over)reset();run=true;$('menu').style.display='none';beep(500)}
+function pause(){if(run)menu('Paused','Resume')}
+$('play').onclick=play;$('pause').onclick=pause;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+const dz=v=>Math.abs(v)<.15?0:v;
+let padA=false;
+function pad(){
+  let p;try{p=[...navigator.getGamepads()].find(Boolean)}catch(e){}
+  if(!p)return null;
+  const b=i=>p.buttons[i]&&(p.buttons[i].pressed||p.buttons[i].value>.3);
+  const out={mx:dz(p.axes[0]||0),my:dz(p.axes[1]||0),lx:dz(p.axes[2]||0),ly:dz(p.axes[3]||0),fire:b(7)};
+  const a=b(0),start=b(9);
+  if(a&&!padA){if(run)jump=true;else play()}
+  if(start&&!startWas){if(run)pause();else play()}
+  padA=a;startWas=start;return out;
+}
+
+let last=performance.now();
+function tick(now){
+  requestAnimationFrame(tick);
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  const g=pad()||{mx:0,my:0,lx:0,ly:0};
+  if(run){
+    look((g.lx+Rv.x)*2.6*dt,(g.ly+Rv.y)*1.9*dt);
+    let mx=g.mx+L.x+(keys.KeyD||0)-(keys.KeyA||0), my=g.my+L.y+(keys.KeyS||0)-(keys.KeyW||0);
+    const m=Math.max(1,Math.hypot(mx,my));mx/=m;my/=m;
+    const s=Math.sin(yaw),c=Math.cos(yaw);
+    move(P,(mx*c+my*s)*7*dt,(my*c-mx*s)*7*dt,.4);
+    const floor=Math.max(0,...boxes.filter(b=>P.x>b.x0-.4&&P.x<b.x1+.4&&P.z>b.z0-.4&&P.z<b.z1+.4&&P.y>=b.h-.05).map(b=>b.h));
+    if(jump&&P.y<=floor+.01)P.vy=7.5;
+    jump=false;P.vy-=20*dt;P.y+=P.vy*dt;
+    if(P.y<=floor){P.y=floor;P.vy=0}
+    cam.position.set(P.x,P.y+1.6,P.z);cam.rotation.set(pitch,yaw,0);
+    cool-=dt;if((fire||mouse||g.fire||keys.Enter)&&cool<=0)shoot();
+    scene.updateMatrixWorld();
+    for(const e of enemies){
+      const eye=V(e.x,1.6,e.z), me=cam.position.clone(), dist=Math.hypot(P.x-e.x,P.z-e.z), see=sees(eye,me);
+      const toward=Math.atan2(P.x-e.x,P.z-e.z);
+      e.t-=dt;
+      const dir=see?(dist>10?toward:toward+1.57*Math.sign(Math.sin(e.a))):e.a;
+      const sp=Math.min(2+wave*.2,4.5)*dt;
+      if(!move(e,Math.sin(dir)*sp,Math.cos(dir)*sp,.5)||Math.random()<dt*.4)e.a=Math.random()<.4?toward:Math.random()*6.28;
+      e.g.position.set(e.x,0,e.z);e.g.rotation.y=toward;
+      if(e.t<=0&&see&&dist<30){
+        e.t=1.4+Math.random()*1.5;
+        const hit=Math.random()<Math.max(.2,.75-dist*.02);
+        const aim=me.clone();aim.y-=.3;if(!hit)aim.x+=1.5;
+        beam(eye,aim,0xffee00);beep(220);
+        if(hit){P.hp-=8;hurt=1}
+      }
+    }
+    if(P.hp<=0){P.hp=0;over=true;save.best=Math.max(save.best,score);store();
+      $('ver').textContent='Version '+VERSION+', best score '+save.best;
+      menu('You were tagged out on wave '+wave+' with '+score+' points.','Play again')}
+  }
+  beams=beams.filter(b=>{b.t-=dt;if(b.t>0)return true;scene.remove(b.l);b.l.geometry.dispose();return false});
+  hurt=Math.max(0,hurt-dt*3);$('flash').style.opacity=hurt;
+  $('hp').textContent='Health '+P.hp;$('info').textContent='Wave '+wave+', score '+score;
+  R.render(scene,cam);
+}
+cam.position.set(0,1.6,21);requestAnimationFrame(tick);
+</script></body></html>
